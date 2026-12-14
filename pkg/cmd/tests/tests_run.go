@@ -5,6 +5,7 @@ package tests
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -20,7 +21,6 @@ import (
 	"github.com/onsi/ginkgo/v2/types"
 	"github.com/onsi/gomega"
 	gomegaformat "github.com/onsi/gomega/format"
-	"github.com/pkg/errors"
 	"github.com/scylladb/local-csi-driver/pkg/cmdutil"
 	"github.com/scylladb/local-csi-driver/pkg/genericclioptions"
 	"github.com/scylladb/local-csi-driver/pkg/signals"
