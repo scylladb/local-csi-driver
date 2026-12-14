@@ -5,6 +5,7 @@ package tests
 import (
 	"flag"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -65,6 +66,17 @@ func (o *KubeFrameworkOptions) Validate() error {
 		DeleteTestingNSPolicyNever:
 	default:
 		errors = append(errors, fmt.Errorf("invalid DeleteTestingNSPolicy: %q", p))
+	}
+
+	if len(o.ArtifactsDir) > 0 {
+		_, err := os.Stat(o.ArtifactsDir)
+		if err != nil {
+			if os.IsNotExist(err) {
+				errors = append(errors, fmt.Errorf("artifacts directory %q does not exist", o.ArtifactsDir))
+			} else {
+				errors = append(errors, fmt.Errorf("can't inspect artifacts directory %q: %w", o.ArtifactsDir, err))
+			}
+		}
 	}
 
 	return apierrors.NewAggregate(errors)
