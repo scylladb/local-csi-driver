@@ -41,6 +41,8 @@ const (
 	parallelShardFlagKey         = "parallel-shard"
 	parallelServerAddressFlagKey = "parallel-server-address"
 	randomSeedFlagKey            = "random-seed"
+
+	ginkgoOutputInterceptorModeNone = "none"
 )
 
 // All suites filter on ginkgotest.LocalCSIDriverLabelName to skip the specs that
@@ -273,6 +275,7 @@ func (o *RunOptions) run(ctx context.Context, streams genericclioptions.IOStream
 	suiteConfig.FailFast = o.FailFast
 	suiteConfig.RandomSeed = o.RandomSeed
 	suiteConfig.DryRun = o.DryRun
+	suiteConfig.OutputInterceptorMode = ginkgoOutputInterceptorModeNone
 	reporterConfig.Verbose = !o.Quiet
 	reporterConfig.NoColor = !o.Color
 
