@@ -5,10 +5,12 @@ package tests
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,7 +21,6 @@ import (
 	"github.com/onsi/ginkgo/v2/types"
 	"github.com/onsi/gomega"
 	gomegaformat "github.com/onsi/gomega/format"
-	"github.com/pkg/errors"
 	"github.com/scylladb/local-csi-driver/pkg/cmdutil"
 	"github.com/scylladb/local-csi-driver/pkg/genericclioptions"
 	"github.com/scylladb/local-csi-driver/pkg/signals"
@@ -39,6 +40,12 @@ import (
 const (
 	parallelShardFlagKey         = "parallel-shard"
 	parallelServerAddressFlagKey = "parallel-server-address"
+	randomSeedFlagKey            = "random-seed"
+
+	defaultParallelParallelism = 8
+	defaultSerialParallelism   = 1
+
+	ginkgoOutputInterceptorModeNone = "none"
 )
 
 // All suites filter on ginkgotest.LocalCSIDriverLabelName to skip the specs that
@@ -50,7 +57,7 @@ var suites = ginkgotest.TestSuites{
 		Runs all tests.
 		`),
 		LabelFilter:        ginkgotest.LocalCSIDriverLabelName,
-		DefaultParallelism: 30,
+		DefaultParallelism: defaultParallelParallelism,
 	},
 	{
 		Name: "conformance/parallel",
@@ -59,7 +66,7 @@ var suites = ginkgotest.TestSuites{
 		`),
 		LabelFilter:        ginkgotest.LocalCSIDriverLabelName,
 		SkipStrings:        []string{"Disruptive", "Serial"},
-		DefaultParallelism: 30,
+		DefaultParallelism: defaultParallelParallelism,
 	},
 	{
 		Name: "conformance/serial",
@@ -69,7 +76,7 @@ var suites = ginkgotest.TestSuites{
 		LabelFilter:        ginkgotest.LocalCSIDriverLabelName,
 		FocusStrings:       []string{"Serial"},
 		SkipStrings:        []string{"Disruptive"},
-		DefaultParallelism: 1,
+		DefaultParallelism: defaultSerialParallelism,
 	},
 	{
 		Name: "disruptive",
@@ -78,7 +85,7 @@ var suites = ginkgotest.TestSuites{
 		`),
 		LabelFilter:        ginkgotest.LocalCSIDriverLabelName,
 		FocusStrings:       []string{"Disruptive"},
-		DefaultParallelism: 1,
+		DefaultParallelism: defaultSerialParallelism,
 	},
 }
 
@@ -168,7 +175,7 @@ func NewRunCommand(streams genericclioptions.IOStreams) *cobra.Command {
 	cmd.Flags().StringVarP(&o.LabelFilter, "label-filter", "", o.LabelFilter, "Ginkgo label filter.")
 	cmd.Flags().StringSliceVarP(&o.FocusStrings, "focus", "", o.FocusStrings, "Regex to select a subset of tests to run.")
 	cmd.Flags().StringSliceVarP(&o.SkipStrings, "skip", "", o.SkipStrings, "Regex to select a subset of tests to skip.")
-	cmd.Flags().Int64VarP(&o.RandomSeed, "random-seed", "", o.RandomSeed, "Seed for the test suite.")
+	cmd.Flags().Int64VarP(&o.RandomSeed, randomSeedFlagKey, "", o.RandomSeed, "Seed for the test suite.")
 	cmd.Flags().BoolVarP(&o.DryRun, "dry-run", "", o.DryRun, "Doesn't execute the tests, only prints. Limited to serial execution.")
 	cmd.Flags().BoolVarP(&o.Color, "color", "", o.Color, "Colors the output.")
 	cmd.Flags().IntVarP(&o.Parallelism, "parallelism", "", o.Parallelism, "Determines how many workers are going to run in parallel. If not specified or if zero, the default parallelism for the suite will be chosen.")
@@ -271,6 +278,7 @@ func (o *RunOptions) run(ctx context.Context, streams genericclioptions.IOStream
 	suiteConfig.FailFast = o.FailFast
 	suiteConfig.RandomSeed = o.RandomSeed
 	suiteConfig.DryRun = o.DryRun
+	suiteConfig.OutputInterceptorMode = ginkgoOutputInterceptorModeNone
 	reporterConfig.Verbose = !o.Quiet
 	reporterConfig.NoColor = !o.Color
 
@@ -350,6 +358,14 @@ func (o *RunOptions) run(ctx context.Context, streams genericclioptions.IOStream
 	commonArgs = append(commonArgs, fmt.Sprintf("--%s=%v", parallelServerAddressFlagKey, server.Address()))
 	commonArgs = append(commonArgs, fmt.Sprintf("--%s=%v", cmdutil.FlagLogLevelKey, o.ParallelLogLevel))
 
+	// Every process has to shuffle the specs with the same seed, otherwise the spec indices handed out by the server
+	// resolve to different specs in different processes.
+	if !slices.ContainsFunc(commonArgs, func(arg string) bool {
+		return strings.HasPrefix(arg, fmt.Sprintf("--%s", randomSeedFlagKey))
+	}) {
+		commonArgs = append(commonArgs, fmt.Sprintf("--%s=%v", randomSeedFlagKey, suiteConfig.RandomSeed))
+	}
+
 	type cmdEntry struct {
 		id  int
 		cmd *exec.Cmd
@@ -357,9 +373,6 @@ func (o *RunOptions) run(ctx context.Context, streams genericclioptions.IOStream
 	}
 	cmdEntries := make([]*cmdEntry, 0, suiteConfig.ParallelTotal)
 	for i := 1; i <= suiteConfig.ParallelTotal; i++ {
-		suiteConfig := suiteConfig
-		suiteConfig.ParallelProcess = i
-
 		args := make([]string, 0, len(commonArgs)+1)
 		args = append(args, commonArgs...)
 		args = append(args, fmt.Sprintf("--%s=%v", parallelShardFlagKey, i))
