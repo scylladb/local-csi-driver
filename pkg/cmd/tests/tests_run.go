@@ -42,6 +42,9 @@ const (
 	parallelServerAddressFlagKey = "parallel-server-address"
 	randomSeedFlagKey            = "random-seed"
 
+	defaultParallelParallelism = 8
+	defaultSerialParallelism   = 1
+
 	ginkgoOutputInterceptorModeNone = "none"
 )
 
@@ -54,7 +57,7 @@ var suites = ginkgotest.TestSuites{
 		Runs all tests.
 		`),
 		LabelFilter:        ginkgotest.LocalCSIDriverLabelName,
-		DefaultParallelism: 30,
+		DefaultParallelism: defaultParallelParallelism,
 	},
 	{
 		Name: "conformance/parallel",
@@ -63,7 +66,7 @@ var suites = ginkgotest.TestSuites{
 		`),
 		LabelFilter:        ginkgotest.LocalCSIDriverLabelName,
 		SkipStrings:        []string{"Disruptive", "Serial"},
-		DefaultParallelism: 30,
+		DefaultParallelism: defaultParallelParallelism,
 	},
 	{
 		Name: "conformance/serial",
@@ -73,7 +76,7 @@ var suites = ginkgotest.TestSuites{
 		LabelFilter:        ginkgotest.LocalCSIDriverLabelName,
 		FocusStrings:       []string{"Serial"},
 		SkipStrings:        []string{"Disruptive"},
-		DefaultParallelism: 1,
+		DefaultParallelism: defaultSerialParallelism,
 	},
 	{
 		Name: "disruptive",
@@ -82,7 +85,7 @@ var suites = ginkgotest.TestSuites{
 		`),
 		LabelFilter:        ginkgotest.LocalCSIDriverLabelName,
 		FocusStrings:       []string{"Disruptive"},
-		DefaultParallelism: 1,
+		DefaultParallelism: defaultSerialParallelism,
 	},
 }
 
