@@ -9,6 +9,12 @@
 <!-- Group entries under: Highlights, Upgrade requirements, Deprecations, Features & Enhancements,
      Bug fixes, Other changes, Dependencies. Omit the sections that don't apply. -->
 
+### Bug fixes
+
+- Volume quota restore no longer fails on driver startup when a volume directory is missing, the volume is
+  skipped instead.
+  [#168](https://github.com/scylladb/local-csi-driver/pull/168)
+
 ### Dependencies
 
 - Kubernetes dependencies were updated to 1.37.
