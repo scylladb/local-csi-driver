@@ -16,6 +16,8 @@
   [#168](https://github.com/scylladb/local-csi-driver/pull/168)
 - XFS quota limits are now rounded up to full 512B blocks, so they're no longer lower than the requested volume size.
   [#168](https://github.com/scylladb/local-csi-driver/pull/168)
+- The volume limit is now restored if deleting the volume state fails.
+  [#168](https://github.com/scylladb/local-csi-driver/pull/168)
 
 ### Dependencies
 
