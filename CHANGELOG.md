@@ -18,6 +18,9 @@
   [#168](https://github.com/scylladb/local-csi-driver/pull/168)
 - The volume limit is now restored if deleting the volume state fails.
   [#168](https://github.com/scylladb/local-csi-driver/pull/168)
+- Volume state files are now written atomically, leaving the previous state file in place when a write fails,
+  instead of leaving a potentially corrupted state file behind.
+  [#168](https://github.com/scylladb/local-csi-driver/pull/168)
 
 ### Dependencies
 
