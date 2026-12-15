@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 
 	"github.com/scylladb/local-csi-driver/pkg/driver/limit"
-	"github.com/scylladb/local-csi-driver/pkg/util/slices"
+	oslices "github.com/scylladb/local-csi-driver/pkg/util/slices"
 	"golang.org/x/sys/unix"
-	"k8s.io/apimachinery/pkg/util/errors"
+	apimachineryutilerrors "k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/klog/v2"
 	"k8s.io/mount-utils"
 )
@@ -69,7 +69,7 @@ func (v *VolumeManager) CreateVolume(volID, name string, capacity int64, volAcce
 
 	path := v.getVolumePath(volID)
 
-	if !slices.Contains(v.SupportedAccessTypes(), volAccessType) {
+	if !oslices.Contains(v.SupportedAccessTypes(), volAccessType) {
 		return fmt.Errorf("unsupported access type %v", volAccessType)
 	}
 
@@ -90,7 +90,7 @@ func (v *VolumeManager) CreateVolume(volID, name string, capacity int64, volAcce
 			errs = append(errs, fmt.Errorf("can't remove volume directory: %w", rmErr))
 		}
 
-		return errors.NewAggregate(errs)
+		return apimachineryutilerrors.NewAggregate(errs)
 	}
 
 	klog.V(2).InfoS("New limit initialized", "limitID", limitID, "path", path)
@@ -118,7 +118,7 @@ func (v *VolumeManager) CreateVolume(volID, name string, capacity int64, volAcce
 			errs = append(errs, fmt.Errorf("failed to remove volume limit: %w", removeLimitErr))
 		}
 
-		return errors.NewAggregate(errs)
+		return apimachineryutilerrors.NewAggregate(errs)
 	}
 
 	err = v.limiter.SetLimit(limitID, capacity)
@@ -142,7 +142,7 @@ func (v *VolumeManager) CreateVolume(volID, name string, capacity int64, volAcce
 			errs = append(errs, fmt.Errorf("failed to remove volume state file: %w", removeStateFileErr))
 		}
 
-		return errors.NewAggregate(errs)
+		return apimachineryutilerrors.NewAggregate(errs)
 	}
 
 	return nil

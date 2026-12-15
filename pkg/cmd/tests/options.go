@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	apierrors "k8s.io/apimachinery/pkg/util/errors"
+	apimachineryutilerrors "k8s.io/apimachinery/pkg/util/errors"
 	kubeframework "k8s.io/kubernetes/test/e2e/framework"
 	kubeframeworkconfig "k8s.io/kubernetes/test/e2e/framework/config"
 	"k8s.io/kubernetes/test/e2e/framework/testfiles"
@@ -79,7 +79,7 @@ func (o *KubeFrameworkOptions) Validate() error {
 		}
 	}
 
-	return apierrors.NewAggregate(errors)
+	return apimachineryutilerrors.NewAggregate(errors)
 }
 
 func (o *KubeFrameworkOptions) Complete() error {

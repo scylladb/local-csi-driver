@@ -10,7 +10,7 @@ import (
 	"github.com/container-storage-interface/spec/lib/go/csi"
 	"github.com/kubernetes-csi/csi-lib-utils/protosanitizer"
 	"github.com/scylladb/local-csi-driver/pkg/driver/limit"
-	"github.com/scylladb/local-csi-driver/pkg/util/slices"
+	oslices "github.com/scylladb/local-csi-driver/pkg/util/slices"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"k8s.io/klog/v2"
@@ -63,7 +63,7 @@ func (d *driver) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolu
 		mountOptions = append(mountOptions, mf)
 	}
 
-	mountOptions = slices.Unique(mountOptions)
+	mountOptions = oslices.Unique(mountOptions)
 
 	err = d.volumeManager.Mount(volumeID, targetPath, volCap.GetMount().FsType, mountOptions)
 	if err != nil {

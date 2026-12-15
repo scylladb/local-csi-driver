@@ -17,14 +17,12 @@ GO_MODULE ?=$(shell $(GO) list -m)$(if $(filter $(.SHELLSTATUS),0),,$(error fail
 GOPATH ?=$(shell $(GO) env GOPATH)
 GOOS ?=$(shell $(GO) env GOOS)
 GOEXE ?=$(shell $(GO) env GOEXE)
-GOFMT ?=gofmt
-GOFMT_FLAGS ?=-s -l
+GOLANGCI_LINT ?=golangci-lint
 
 GO_VERSION :=$(shell $(GO) version | sed -E -e 's/.*go([0-9]+.[0-9]+.[0-9]+).*/\1/')
 GO_PACKAGE ?=$(shell $(GO) list -m -f '{{ .Path }}' || echo 'no_package_detected')
 GO_PACKAGES ?=./...
 
-go_packages_dirs :=$(shell $(GO) list -f '{{ .Dir }}' $(GO_PACKAGES) || echo 'no_package_dir_detected')
 GO_TEST_PACKAGES ?=$(GO_PACKAGES)
 GO_BUILD_PACKAGES ?=./cmd/...
 GO_BUILD_PACKAGES_EXPANDED ?=$(shell $(GO) list $(GO_BUILD_PACKAGES))
@@ -97,13 +95,19 @@ clean:
 	$(RM) $(go_build_binaries)
 .PHONY: clean
 
-verify-govet:
-	$(GO) vet $(GO_PACKAGES)
-.PHONY: verify-govet
+verify-lint:
+	@$(GOLANGCI_LINT) run || \
+		(echo "$(GOLANGCI_LINT) run failed. You can run \`make lint\` to automatically apply fixes for some of the issues (e.g., formatting)." && \
+		exit 1)
+.PHONY: verify-lint
+
+lint:
+	$(GOLANGCI_LINT) run --fix
+.PHONY: lint
 
 verify-gofmt:
-	$(info Running $(GOFMT) $(GOFMT_FLAGS))
-	@output=$$( $(GOFMT) $(GOFMT_FLAGS) $(go_packages_dirs) ); \
+	$(info Running $(GOLANGCI_LINT) fmt --diff)
+	@output=$$( $(GOLANGCI_LINT) fmt --diff ); \
 	if [ -n "$${output}" ]; then \
 		echo "$@ failed - please run \`make update-gofmt\` to fix following files:"; \
 		echo "$${output}"; \
@@ -112,8 +116,8 @@ verify-gofmt:
 .PHONY: verify-gofmt
 
 update-gofmt:
-	$(info Running $(GOFMT) $(GOFMT_FLAGS) -w)
-	@$(GOFMT) $(GOFMT_FLAGS) -w $(go_packages_dirs)
+	$(info Running $(GOLANGCI_LINT) fmt)
+	@$(GOLANGCI_LINT) fmt
 .PHONY: update-gofmt
 
 update-k8sio-gomod-replace:
@@ -171,7 +175,7 @@ verify-renovate-config:
 	$(diff) "$(tmp_dir)/renovate.json" $(RENOVATE_CONFIG) || (echo 'Renovate config is not up-to date. Please run `make update-renovate-config` to update it.' && false)
 .PHONY: verify-renovate-config
 
-verify: verify-gofmt verify-renovate-config
+verify: verify-gofmt verify-lint verify-links verify-renovate-config
 .PHONY: verify
 
 update: update-gofmt update-renovate-config

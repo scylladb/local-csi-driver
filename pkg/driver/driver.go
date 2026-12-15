@@ -8,8 +8,8 @@ import (
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
 	"github.com/scylladb/local-csi-driver/pkg/driver/volume"
-	"github.com/scylladb/local-csi-driver/pkg/util/slices"
-	"k8s.io/apimachinery/pkg/util/errors"
+	oslices "github.com/scylladb/local-csi-driver/pkg/util/slices"
+	apimachineryutilerrors "k8s.io/apimachinery/pkg/util/errors"
 )
 
 type driver struct {
@@ -67,7 +67,7 @@ func (d *driver) validateVolumeCapabilities(volCaps []*csi.VolumeCapability) err
 	var errs []error
 
 	for _, volCap := range volCaps {
-		if !slices.Contains(volumeCapAccessModes, volCap.AccessMode.GetMode()) {
+		if !oslices.Contains(volumeCapAccessModes, volCap.AccessMode.GetMode()) {
 			errs = append(errs, fmt.Errorf("unsupported access mode %q", volCap.AccessMode.GetMode().String()))
 		}
 
@@ -75,12 +75,12 @@ func (d *driver) validateVolumeCapabilities(volCaps []*csi.VolumeCapability) err
 			errs = append(errs, fmt.Errorf("only filesystem volumes are supported"))
 		}
 
-		if volCap.GetMount() != nil && !slices.Contains(d.volumeManager.SupportedFilesystems(), volCap.GetMount().FsType) {
+		if volCap.GetMount() != nil && !oslices.Contains(d.volumeManager.SupportedFilesystems(), volCap.GetMount().FsType) {
 			errs = append(errs, fmt.Errorf("unsupported fsType %q", volCap.GetMount().FsType))
 		}
 	}
 
-	err := errors.NewAggregate(errs)
+	err := apimachineryutilerrors.NewAggregate(errs)
 	if err != nil {
 		return err
 	}
@@ -97,7 +97,7 @@ func (d *driver) validateVolumeParameters(parameters map[string]string) error {
 		}
 	}
 
-	err := errors.NewAggregate(errs)
+	err := apimachineryutilerrors.NewAggregate(errs)
 	if err != nil {
 		return err
 	}
