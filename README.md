@@ -54,16 +54,12 @@ kubectl -n local-csi-driver rollout status daemonset.apps/local-csi-driver
 ```
 
 ## Development
-Please go through [CSI Spec](https://github.com/container-storage-interface/spec/blob/master/spec.md) and
-[Kubernetes CSI Developer Documentation](https://kubernetes-csi.github.io/docs) to get some basic understanding of CSI 
-driver before you start.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, build and test commands, and the requirements for
+pull requests.
 
 ### Requirements
 * Golang 1.26+
 * Kubernetes 1.33 – 1.36
-
-### Testing
-To execute all unit tests and e2e test suites run: `make test`
 
 ## License
 This library is licensed under the Apache 2.0 License.
