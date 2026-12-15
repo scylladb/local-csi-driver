@@ -14,6 +14,8 @@
 - Volume quota restore no longer fails on driver startup when a volume directory is missing, the volume is
   skipped instead.
   [#168](https://github.com/scylladb/local-csi-driver/pull/168)
+- XFS quota limits are now rounded up to full 512B blocks, so they're no longer lower than the requested volume size.
+  [#168](https://github.com/scylladb/local-csi-driver/pull/168)
 
 ### Dependencies
 
