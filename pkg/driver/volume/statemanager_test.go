@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"reflect"
+	"syscall"
 	"testing"
 )
 
@@ -70,6 +71,117 @@ func TestSaveVolumeStateRollsBackOnDirectorySyncFailure(t *testing.T) {
 			t.Error("failed create left a volume in state")
 		}
 	}
+}
+
+func TestUpdateVolumeSizePreservesStateOnWriteFailure(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		fail func(*testing.T, *StateManager, string) error
+	}{
+		{
+			name: "temporary file creation fails",
+			fail: func(t *testing.T, sm *StateManager, id string) error {
+				if err := os.Mkdir(sm.getVolumeStatePath(id)+".tmp", 0700); err != nil {
+					t.Fatal(err)
+				}
+				return syscall.EISDIR
+			},
+		},
+		{
+			name: "directory sync fails after rename",
+			fail: func(_ *testing.T, sm *StateManager, _ string) error {
+				return failNextDirectorySync(sm)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			sm, err := NewStateManager(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			vs := newVolumeState("volume-1-uuid", "volume-1")
+			original := *vs
+			if err := sm.SaveVolumeState(vs); err != nil {
+				t.Fatal(err)
+			}
+			wantErr := tc.fail(t, sm, vs.ID)
+			if err := sm.UpdateVolumeSize(vs.ID, 2*vs.Size); !errors.Is(err, wantErr) {
+				t.Fatalf("expected %v, got %v", wantErr, err)
+			}
+			reloaded, err := NewStateManager(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, manager := range []*StateManager{sm, reloaded} {
+				if got := manager.GetVolumeStateByID(original.ID); got == nil || *got != original {
+					t.Errorf("expected original state %+v, got %+v", original, got)
+				}
+				if got := manager.GetTotalVolumesSize(); got != original.Size {
+					t.Errorf("expected total size %d, got %d", original.Size, got)
+				}
+			}
+		})
+	}
+}
+
+func TestStateManagerUpdateVolumeSize(t *testing.T) {
+	t.Parallel()
+
+	t.Run("size update is persisted and accounted in the total volumes size", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+
+		vs := newVolumeState("volume-1-uuid", "volume-1")
+		err := writeVolumeState(path.Join(dir, "volume-1-uuid.json"), vs)
+		if err != nil {
+			t.Fatalf("can't write initial state: %v", err)
+		}
+
+		sm, err := NewStateManager(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if err := sm.UpdateVolumeSize("volume-1-uuid", 2048); err != nil {
+			t.Fatalf("can't update volume size: %v", err)
+		}
+
+		if got := sm.GetVolumeStateByID("volume-1-uuid").Size; got != 2048 {
+			t.Errorf("expected updated volume size to be %d, got %d", 2048, got)
+		}
+
+		if got := sm.GetTotalVolumesSize(); got != 2048 {
+			t.Errorf("expected total volumes size to account for the update, got %d, want %d", got, 2048)
+		}
+
+		fsVs, err := parseVolumeStateFile(path.Join(dir, "volume-1-uuid.json"))
+		if err != nil {
+			t.Fatalf("can't parse persisted state file: %v", err)
+		}
+		if fsVs.Size != 2048 {
+			t.Errorf("expected persisted volume size to be %d, got %d", 2048, fsVs.Size)
+		}
+	})
+
+	t.Run("size update fails for an unknown volume", func(t *testing.T) {
+		t.Parallel()
+
+		sm, err := NewStateManager(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		err = sm.UpdateVolumeSize("unknown-volume-uuid", 2048)
+		if err == nil {
+			t.Error("expected an error for size update of an unknown volume")
+		}
+	})
 }
 
 func TestStateManager(t *testing.T) {
