@@ -189,6 +189,30 @@ func (s *StateManager) SaveVolumeState(volume *VolumeState) (err error) {
 	return nil
 }
 
+func (s *StateManager) UpdateVolumeSize(id string, newSize int64) (err error) {
+	s.mut.RLock()
+	current, ok := s.volumes[id]
+	s.mut.RUnlock()
+	if !ok {
+		return fmt.Errorf("volume %q not found", id)
+	}
+
+	updated := *current
+	updated.Size = newSize
+
+	statePath := s.getVolumeStatePath(id)
+	if err := s.persistVolumeState(statePath, &updated, current); err != nil {
+		return fmt.Errorf("can't update size of volume %q: %w", id, err)
+	}
+
+	s.mut.Lock()
+	defer s.mut.Unlock()
+	s.volumesTotalSize += newSize - current.Size
+	s.volumes[id] = &updated
+
+	return nil
+}
+
 func (s *StateManager) DeleteVolumeState(id string) error {
 	statePath := s.getVolumeStatePath(id)
 	err := os.Remove(statePath)
