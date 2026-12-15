@@ -4,6 +4,7 @@ package volume
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -32,6 +33,42 @@ func newVolumeState(id, name string) *VolumeState {
 		Name:    name,
 		LimitID: 1,
 		Size:    1024,
+	}
+}
+
+func failNextDirectorySync(sm *StateManager) error {
+	syncErr := errors.New("directory sync failed")
+	sm.syncDir = func(string) error {
+		sm.syncDir = syncStateDir // Allow the rollback to sync.
+		return syncErr
+	}
+	return syncErr
+}
+
+func TestSaveVolumeStateRollsBackOnDirectorySyncFailure(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	sm, err := NewStateManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vs := newVolumeState("volume-1-uuid", "volume-1")
+	syncErr := failNextDirectorySync(sm)
+	if err := sm.SaveVolumeState(vs); !errors.Is(err, syncErr) {
+		t.Fatalf("expected directory sync failure, got %v", err)
+	}
+	if _, err := os.Stat(sm.getVolumeStatePath(vs.ID)); !os.IsNotExist(err) {
+		t.Fatalf("expected no state file after failed create, got %v", err)
+	}
+	reloaded, err := NewStateManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, manager := range []*StateManager{sm, reloaded} {
+		if manager.GetVolumeStateByID(vs.ID) != nil || manager.GetTotalVolumesSize() != 0 {
+			t.Error("failed create left a volume in state")
+		}
 	}
 }
 

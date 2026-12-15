@@ -44,6 +44,7 @@ func (vs *VolumeState) IsEmpty() bool {
 
 type StateManager struct {
 	workspacePath string
+	syncDir       func(string) error
 
 	mut              sync.RWMutex
 	volumes          map[string]*VolumeState
@@ -89,11 +90,69 @@ func NewStateManager(workspacePath string) (*StateManager, error) {
 
 	return &StateManager{
 		workspacePath:    workspacePath,
+		syncDir:          syncStateDir,
 		mut:              sync.RWMutex{},
 		volumes:          volumes,
 		volumeNameToID:   volumeNameToID,
 		volumesTotalSize: volumesTotalSize,
 	}, nil
+}
+
+func (s *StateManager) persistVolumeState(statePath string, next, previous *VolumeState) error {
+	renamed, err := s.atomicallyWriteStateFile(statePath, next)
+	if err == nil || !renamed {
+		return err
+	}
+
+	// The rename succeeded but the directory sync failed. Undo the visible change.
+	if previous != nil {
+		_, restoreErr := s.atomicallyWriteStateFile(statePath, previous)
+		return apimachineryutilerrors.NewAggregate([]error{err, restoreErr})
+	}
+	if removeErr := os.Remove(statePath); removeErr != nil && !os.IsNotExist(removeErr) {
+		return apimachineryutilerrors.NewAggregate([]error{err, removeErr})
+	}
+	return apimachineryutilerrors.NewAggregate([]error{err, s.syncDir(statePath)})
+}
+
+// atomicallyWriteStateFile reports whether the new state became visible, even on error.
+func (s *StateManager) atomicallyWriteStateFile(statePath string, vs *VolumeState) (renamed bool, err error) {
+	tmpPath := statePath + ".tmp"
+
+	f, err := os.Create(tmpPath)
+	if err != nil {
+		return false, fmt.Errorf("can't open temp state file %q: %w", tmpPath, err)
+	}
+
+	err = json.NewEncoder(f).Encode(vs)
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err = apimachineryutilerrors.NewAggregate([]error{err, closeErr}); err != nil {
+		_ = os.Remove(tmpPath)
+		return false, fmt.Errorf("can't write state file %q: %w", tmpPath, err)
+	}
+
+	err = os.Rename(tmpPath, statePath)
+	if err != nil {
+		_ = os.Remove(tmpPath)
+		return false, fmt.Errorf("can't replace state file %q: %w", statePath, err)
+	}
+
+	return true, s.syncDir(statePath)
+}
+
+func syncStateDir(statePath string) error {
+	dir, err := os.Open(filepath.Dir(statePath))
+	if err == nil {
+		err = apimachineryutilerrors.NewAggregate([]error{dir.Sync(), dir.Close()})
+	}
+	if err != nil {
+		return fmt.Errorf("can't sync state dir %q: %w", filepath.Dir(statePath), err)
+	}
+
+	return nil
 }
 
 func (s *StateManager) getVolumeStatePath(id string) string {
@@ -116,19 +175,9 @@ func (s *StateManager) GetVolumeStateByID(id string) *VolumeState {
 func (s *StateManager) SaveVolumeState(volume *VolumeState) (err error) {
 	statePath := s.getVolumeStatePath(volume.ID)
 
-	f, err := os.Create(statePath)
+	err = s.persistVolumeState(statePath, volume, s.GetVolumeStateByID(volume.ID))
 	if err != nil {
-		return fmt.Errorf("can't open state file %q: %w", statePath, err)
-	}
-
-	defer func() {
-		closeErr := f.Close()
-		err = apimachineryutilerrors.NewAggregate([]error{err, closeErr})
-	}()
-
-	err = json.NewEncoder(f).Encode(volume)
-	if err != nil {
-		return fmt.Errorf("can't encode state file %q: %w", statePath, err)
+		return fmt.Errorf("can't save volume state of volume %q: %w", volume.ID, err)
 	}
 
 	s.mut.Lock()
