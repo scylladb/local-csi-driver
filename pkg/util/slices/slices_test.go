@@ -5,7 +5,7 @@ package slices_test
 import (
 	"testing"
 
-	"github.com/scylladb/local-csi-driver/pkg/util/slices"
+	oslices "github.com/scylladb/local-csi-driver/pkg/util/slices"
 )
 
 func TestContains(t *testing.T) {
@@ -37,7 +37,7 @@ func TestContains(t *testing.T) {
 	for i := range tcs {
 		test := tcs[i]
 		t.Run(test.name, func(t *testing.T) {
-			got := slices.Contains(test.array, test.element)
+			got := oslices.Contains(test.array, test.element)
 			if test.expected != got {
 				t.Errorf("expected %v got %v", test.expected, got)
 			}

@@ -9,10 +9,9 @@ import (
 	"github.com/scylladb/local-csi-driver/pkg/driver"
 	ginkgotest "github.com/scylladb/local-csi-driver/pkg/test/ginkgo"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/api/storage/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/sets"
+	apimachineryutilsets "k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apiserver/pkg/storage/names"
 	kubeframework "k8s.io/kubernetes/test/e2e/framework"
 	storageframework "k8s.io/kubernetes/test/e2e/storage/framework"
@@ -25,7 +24,7 @@ type localCsiDriver struct {
 func (d *localCsiDriver) GetDriverInfo() *storageframework.DriverInfo {
 	return &storageframework.DriverInfo{
 		Name:            "local.csi.scylladb.com",
-		SupportedFsType: sets.NewString("xfs", ""),
+		SupportedFsType: apimachineryutilsets.NewString("xfs", ""),
 		TopologyKeys:    []string{driver.NodeNameTopologyKey},
 		Capabilities: map[storageframework.Capability]bool{
 			storageframework.CapPersistence:      true,
@@ -52,7 +51,7 @@ func (d *localCsiDriver) PrepareTest(ctx context.Context, f *kubeframework.Frame
 	}
 }
 
-func (d *localCsiDriver) GetDynamicProvisionStorageClass(ctx context.Context, config *storageframework.PerTestConfig, fsType string) *v1.StorageClass {
+func (d *localCsiDriver) GetDynamicProvisionStorageClass(ctx context.Context, config *storageframework.PerTestConfig, fsType string) *storagev1.StorageClass {
 	defaultBindingMode := storagev1.VolumeBindingWaitForFirstConsumer
 	return &storagev1.StorageClass{
 		ObjectMeta: metav1.ObjectMeta{

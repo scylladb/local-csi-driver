@@ -15,7 +15,7 @@ import (
 	"github.com/scylladb/local-csi-driver/pkg/driver/limit/xfs/quotactl"
 	"github.com/scylladb/local-csi-driver/pkg/driver/volume"
 	"github.com/scylladb/local-csi-driver/pkg/util/fs"
-	"github.com/scylladb/local-csi-driver/pkg/util/slices"
+	oslices "github.com/scylladb/local-csi-driver/pkg/util/slices"
 	"k8s.io/klog/v2"
 	"k8s.io/mount-utils"
 )
@@ -48,7 +48,7 @@ func NewXFSLimiter(volumesDir string, volumes []volume.VolumeState) (*xfsLimiter
 		return nil, fmt.Errorf("expected %q filesystem at %q mount point, got %q", fsType, volumesDir, entry.Type)
 	}
 
-	if !slices.Contains(entry.Opts, "pquota") && !slices.Contains(entry.Opts, "prjquota") {
+	if !oslices.Contains(entry.Opts, "pquota") && !oslices.Contains(entry.Opts, "prjquota") {
 		return nil, fmt.Errorf("xfs path %q was not mounted with pquota nor prjquota - opts: %q", volumesDir, entry.Opts)
 	}
 

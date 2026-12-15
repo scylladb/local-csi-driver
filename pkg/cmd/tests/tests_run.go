@@ -27,14 +27,12 @@ import (
 	ginkgotest "github.com/scylladb/local-csi-driver/pkg/test/ginkgo"
 	"github.com/scylladb/local-csi-driver/pkg/thirdparty/github.com/onsi/ginkgo/v2/exposedinternal/parallel_support"
 	"github.com/scylladb/local-csi-driver/pkg/version"
+	_ "github.com/scylladb/local-csi-driver/test/e2e" // Include suites.
 	"github.com/spf13/cobra"
-	apierrors "k8s.io/apimachinery/pkg/util/errors"
+	apimachineryutilerrors "k8s.io/apimachinery/pkg/util/errors"
 	cliflag "k8s.io/component-base/cli/flag"
 	"k8s.io/klog/v2"
 	"k8s.io/kubectl/pkg/util/templates"
-
-	// Include suites
-	_ "github.com/scylladb/local-csi-driver/test/e2e"
 )
 
 const (
@@ -231,7 +229,7 @@ func (o *RunOptions) Validate(args []string) error {
 		errs = append(errs, fmt.Errorf("can't select more then 1 suite"))
 	}
 
-	return apierrors.NewAggregate(errs)
+	return apimachineryutilerrors.NewAggregate(errs)
 }
 
 func (o *RunOptions) Complete(args []string) error {
@@ -401,7 +399,7 @@ func (o *RunOptions) run(ctx context.Context, streams genericclioptions.IOStream
 		server.RegisterAlive(e.id, func() bool { return e.cmd.ProcessState == nil || !e.cmd.ProcessState.Exited() })
 	}
 	if len(errs) != 0 {
-		return apierrors.NewAggregate(errs)
+		return apimachineryutilerrors.NewAggregate(errs)
 	}
 
 	// We need to wait for all the processes in parallel so the Alive function can read the status,
@@ -429,7 +427,7 @@ func (o *RunOptions) run(ctx context.Context, streams genericclioptions.IOStream
 
 	wg.Wait()
 
-	err = apierrors.NewAggregate(errs)
+	err = apimachineryutilerrors.NewAggregate(errs)
 	if err != nil {
 		return fmt.Errorf("can't wait for processes: %w", err)
 	}

@@ -9,7 +9,7 @@ import (
 	"github.com/container-storage-interface/spec/lib/go/csi"
 	"github.com/kubernetes-csi/csi-lib-utils/protosanitizer"
 	"github.com/scylladb/local-csi-driver/pkg/driver/volume"
-	"github.com/scylladb/local-csi-driver/pkg/util/slices"
+	oslices "github.com/scylladb/local-csi-driver/pkg/util/slices"
 	"github.com/scylladb/local-csi-driver/pkg/util/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -61,11 +61,11 @@ func (d *driver) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest)
 		return nil, status.Error(codes.InvalidArgument, "Can't have both block and mount access type")
 	}
 
-	if !slices.Contains(d.volumeManager.SupportedAccessTypes(), requestedAccessType) {
+	if !oslices.Contains(d.volumeManager.SupportedAccessTypes(), requestedAccessType) {
 		return nil, status.Errorf(codes.InvalidArgument, "Unsupported access type")
 	}
 
-	if !slices.Contains(d.volumeManager.SupportedFilesystems(), requestedFilesystem) {
+	if !oslices.Contains(d.volumeManager.SupportedFilesystems(), requestedFilesystem) {
 		return nil, status.Errorf(codes.InvalidArgument, "Unsupported filesystem: %q", requestedFilesystem)
 	}
 

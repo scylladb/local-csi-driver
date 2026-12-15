@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"k8s.io/apimachinery/pkg/util/errors"
+	apimachineryutilerrors "k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/klog/v2"
 )
 
@@ -123,7 +123,7 @@ func (s *StateManager) SaveVolumeState(volume *VolumeState) (err error) {
 
 	defer func() {
 		closeErr := f.Close()
-		err = errors.NewAggregate([]error{err, closeErr})
+		err = apimachineryutilerrors.NewAggregate([]error{err, closeErr})
 	}()
 
 	err = json.NewEncoder(f).Encode(volume)
@@ -185,7 +185,7 @@ func parseVolumeStateFile(path string) (vs *VolumeState, err error) {
 	defer func() {
 		closeErr := f.Close()
 		if closeErr != nil {
-			err = errors.NewAggregate([]error{err, closeErr})
+			err = apimachineryutilerrors.NewAggregate([]error{err, closeErr})
 		}
 	}()
 
