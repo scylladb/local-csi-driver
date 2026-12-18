@@ -28,7 +28,7 @@ jobs:
       # A branch cut after the latest released minor gets scanned before it ships.
       - id: branches
         name: "Determine which branches to run on"
-        uses: scylladb/scylla-operator/.github/actions/supported-branches@7ade93344a65a214978b77b6c026aed06b527904 # master
+        uses: scylladb/scylla-operator/.github/actions/supported-branches@3fad6f1f5d69427e387c45c5ba5f31d5a166f58f # master
         with:
           include-master: true
           include-unreleased: true
@@ -77,6 +77,6 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Report the failure to Slack
-        uses: scylladb/scylla-operator/.github/actions/report-failure-to-slack@7ade93344a65a214978b77b6c026aed06b527904 # master
+        uses: scylladb/scylla-operator/.github/actions/report-failure-to-slack@3fad6f1f5d69427e387c45c5ba5f31d5a166f58f # master
         with:
           webhook-url: ${{ secrets.SLACK_TEAM_OPERATOR_CI_WEBHOOK_URL }}

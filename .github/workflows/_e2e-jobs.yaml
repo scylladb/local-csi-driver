@@ -65,7 +65,7 @@ jobs:
         } >> "${GITHUB_OUTPUT}"
 
     - id: select
-      uses: scylladb/scylla-operator/.github/actions/select-jobs@7ade93344a65a214978b77b6c026aed06b527904 # master
+      uses: scylladb/scylla-operator/.github/actions/select-jobs@3fad6f1f5d69427e387c45c5ba5f31d5a166f58f # master
       with:
         patterns: ${{ inputs.jobs || '["*"]' }}
         ids: ${{ steps.list-jobs.outputs.ids }}

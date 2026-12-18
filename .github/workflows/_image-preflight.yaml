@@ -39,7 +39,7 @@ jobs:
     timeout-minutes: 15
     steps:
     - name: Run preflight
-      uses: scylladb/scylla-operator/.github/actions/certify-image@7ade93344a65a214978b77b6c026aed06b527904 # master
+      uses: scylladb/scylla-operator/.github/actions/certify-image@3fad6f1f5d69427e387c45c5ba5f31d5a166f58f # master
       with:
         image-repo-ref: ${{ inputs.image-repo-ref }}
         image-tag: ${{ inputs.image-tag }}
