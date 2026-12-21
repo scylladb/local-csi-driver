@@ -9,6 +9,29 @@
 <!-- Group entries under: Highlights, Upgrade requirements, Deprecations, Features & Enhancements,
      Bug fixes, Other changes, Dependencies. Omit the sections that don't apply. -->
 
+### Features & Enhancements
+
+- Online volume expansion is now supported and can be enabled by setting `allowVolumeExpansion: true` on the
+  `StorageClass`. The new `csi-resizer` sidecar deployed with the driver marks claims for expansion, and kubelet
+  calls `NodeExpandVolume` on the node owning the volume, where the size of the underlying XFS project quota is
+  raised. Existing volumes created with the previous version of the driver can be expanded as well.
+  If an expansion exceeds the node's available capacity, retry with a smaller request that fits on the node
+  but is still larger than the volume's current capacity.
+  [#168](https://github.com/scylladb/local-csi-driver/pull/168)
+
+### Bug fixes
+
+- Volume quota restore no longer fails on driver startup when a volume directory is missing, the volume is
+  skipped instead.
+  [#168](https://github.com/scylladb/local-csi-driver/pull/168)
+- XFS quota limits are now rounded up to full 512B blocks, so they're no longer lower than the requested volume size.
+  [#168](https://github.com/scylladb/local-csi-driver/pull/168)
+- The volume limit is now restored if deleting the volume state fails.
+  [#168](https://github.com/scylladb/local-csi-driver/pull/168)
+- Volume state files are now written atomically, leaving the previous state file in place when a write fails,
+  instead of leaving a potentially corrupted state file behind.
+  [#168](https://github.com/scylladb/local-csi-driver/pull/168)
+
 ### Dependencies
 
 - Kubernetes dependencies were updated to 1.37.
