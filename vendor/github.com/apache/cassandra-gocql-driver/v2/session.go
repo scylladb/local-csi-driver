@@ -62,6 +62,7 @@ type Session struct {
 	connectObserver      ConnectObserver
 	frameObserver        FrameHeaderObserver
 	streamObserver       StreamObserver
+	interceptor          RequestInterceptor
 	hostSource           *ringDescriber
 	ringRefresher        *refreshDebouncer
 	stmtsLRU             *preparedLRU
@@ -149,6 +150,14 @@ func NewSession(cfg ClusterConfig) (*Session, error) {
 		return nil, fmt.Errorf("the default SerialConsistency level is not allowed to be anything else but SERIAL or LOCAL_SERIAL. Recived value: %v", cfg.SerialConsistency)
 	}
 
+	if cfg.PoolConfig.HostSelectionPolicy == nil {
+		cfg.PoolConfig.HostSelectionPolicy = RoundRobinHostPolicy()
+	}
+
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+
 	// TODO: we should take a context in here at some point
 	ctx, cancel := context.WithCancel(context.TODO())
 
@@ -186,6 +195,7 @@ func NewSession(cfg ClusterConfig) (*Session, error) {
 	s.connectObserver = cfg.ConnectObserver
 	s.frameObserver = cfg.FrameHeaderObserver
 	s.streamObserver = cfg.StreamObserver
+	s.interceptor = cfg.RequestInterceptor
 
 	// Propagate node status, topology and schema change listeners
 	s.hostListeners = newInternalHostStateListeners(
@@ -222,9 +232,6 @@ func NewSession(cfg ClusterConfig) (*Session, error) {
 	}
 	s.connCfg = connCfg
 
-	if cfg.PoolConfig.HostSelectionPolicy == nil {
-		cfg.PoolConfig.HostSelectionPolicy = RoundRobinHostPolicy()
-	}
 	s.pool = cfg.PoolConfig.buildPool(s)
 	s.policy = cfg.PoolConfig.HostSelectionPolicy
 
@@ -968,26 +975,50 @@ type hostMetrics struct {
 	TotalLatency int64
 }
 
+// queryMetrics tracks attempt counts and latency for a query or batch.
+//
+// When speculative execution is active, attempts can start and finish out of order
+// across concurrent goroutines. Attempt indices are issued at start time via getNextAttempt()
+// so observers receive stable attempt numbers, while attemptsCompleted and totalLatency
+// are recorded at completion time under lock so latency() (average latency) and attempts()
+// remain consistent mid-flight.
 type queryMetrics struct {
-	totalAttempts int64
-	totalLatency  int64
+	l                 sync.RWMutex
+	attemptsStarted   int
+	attemptsCompleted int
+	totalLatency      int64
 }
 
-func (qm *queryMetrics) attempt(addLatency time.Duration) int {
-	atomic.AddInt64(&qm.totalLatency, addLatency.Nanoseconds())
-	return int(atomic.AddInt64(&qm.totalAttempts, 1) - 1)
+func (qm *queryMetrics) getNextAttempt() int {
+	qm.l.Lock()
+	defer qm.l.Unlock()
+	attempt := qm.attemptsStarted
+	qm.attemptsStarted++
+	return attempt
 }
 
+func (qm *queryMetrics) recordAttempt(addLatency time.Duration) {
+	qm.l.Lock()
+	defer qm.l.Unlock()
+	qm.totalLatency += addLatency.Nanoseconds()
+	qm.attemptsCompleted++
+}
+
+// Returns total number of attempts completed.
 func (qm *queryMetrics) attempts() int {
-	return int(atomic.LoadInt64(&qm.totalAttempts))
+	qm.l.RLock()
+	defer qm.l.RUnlock()
+	return qm.attemptsCompleted
 }
 
 func (qm *queryMetrics) latency() int64 {
-	attempts := atomic.LoadInt64(&qm.totalAttempts)
+	qm.l.RLock()
+	defer qm.l.RUnlock()
+	attempts := qm.attemptsCompleted
 	if attempts == 0 {
-		return atomic.LoadInt64(&qm.totalLatency)
+		return qm.totalLatency
 	}
-	return atomic.LoadInt64(&qm.totalLatency) / attempts
+	return qm.totalLatency / int64(attempts)
 }
 
 type hostMetricsManager interface {
@@ -1050,6 +1081,7 @@ type Query struct {
 	prefetch              float64
 	trace                 Tracer
 	observer              QueryObserver
+	interceptor           RequestInterceptor
 	session               *Session
 	rt                    RetryPolicy
 	spec                  SpeculativeExecutionPolicy
@@ -1086,6 +1118,8 @@ type queryRoutingInfo struct {
 	keyspace string
 
 	table string
+
+	prepared bool
 }
 
 func (qr *queryRoutingInfo) getKeyspace() string {
@@ -1100,6 +1134,12 @@ func (qr *queryRoutingInfo) getTable() string {
 	return qr.table
 }
 
+func (qr *queryRoutingInfo) isPrepared() bool {
+	qr.mu.RLock()
+	defer qr.mu.RUnlock()
+	return qr.prepared
+}
+
 func (q *Query) defaultsFromSession() {
 	s := q.session
 
@@ -1107,6 +1147,7 @@ func (q *Query) defaultsFromSession() {
 	q.pageSize = s.pageSize
 	q.trace = s.trace
 	q.observer = s.queryObserver
+	q.interceptor = s.interceptor
 	q.prefetch = s.prefetch
 	q.rt = s.cfg.RetryPolicy
 	q.serialCons = s.cfg.SerialConsistency
@@ -1178,6 +1219,14 @@ func (q *Query) Trace(trace Tracer) *Query {
 // The provided observer will be called every time this query is executed.
 func (q *Query) Observer(observer QueryObserver) *Query {
 	q.observer = observer
+	return q
+}
+
+// Interceptor specifies a query-level interceptor on this query.
+// The provided interceptor will be called every time this query is executed.
+// This replaces any session-level inherited interceptor for this query.
+func (q *Query) Interceptor(interceptor RequestInterceptor) *Query {
+	q.interceptor = interceptor
 	return q
 }
 
@@ -1318,6 +1367,14 @@ func (q *Query) Idempotent(value bool) *Query {
 // For supported Go to CQL type conversions for query parameters, see Session.Query documentation.
 func (q *Query) Bind(v ...interface{}) *Query {
 	q.values = v
+	q.binding = nil
+	return q
+}
+
+// Binding sets a function for dynamic generation of query arguments.
+func (q *Query) Binding(binding func(q *QueryInfo) ([]interface{}, error)) *Query {
+	q.values = nil
+	q.binding = binding
 	return q
 }
 
@@ -1398,11 +1455,11 @@ func (q *Query) IterContext(ctx context.Context) *Iter {
 	return q.session.executeQuery(internalQry)
 }
 
-func (q *Query) iterInternal(c *Conn, ctx context.Context) *Iter {
+func (q *Query) iterInternal(c *Conn, ctx context.Context, bm *byteMetrics) *Iter {
 	internalQry := newInternalQuery(q, ctx)
 	internalQry.conn = c
 
-	iter := c.executeQuery(internalQry.Context(), internalQry)
+	iter := c.executeQueryWithMetrics(internalQry.Context(), internalQry, bm)
 	if iter != nil {
 		// set iter.host so that the caller can retrieve the connect address which should be preferable (if valid) for the local host
 		iter.host = c.host
@@ -1580,6 +1637,9 @@ type Iter struct {
 	next    *nextIter
 	host    *HostInfo
 	metrics *queryMetrics
+
+	// rejectedByInterceptor is set when a RequestInterceptor aborted the attempt before it was sent.
+	rejectedByInterceptor bool
 
 	getKeyspace func() string
 	keyspace    string
@@ -1961,6 +2021,10 @@ type nextIter struct {
 	oncea sync.Once
 	once  sync.Once
 	next  *Iter
+	// Set only for queries pinned to a connection, whose pages can be part of
+	// a surrounding attempt (for example, schema agreement checks). Pages routed
+	// through the session get their own byteMetrics through queryExecutor.
+	bytes *byteMetrics
 }
 
 func (n *nextIter) fetchAsync() {
@@ -1974,7 +2038,7 @@ func (n *nextIter) fetch() *Iter {
 		// if the query was specifically run on a connection then re-use that
 		// connection when fetching the next results
 		if n.q.conn != nil {
-			n.next = n.q.conn.executeQuery(n.q.qryOpts.context, n.q)
+			n.next = n.q.conn.executeQueryWithMetrics(n.q.qryOpts.context, n.q, n.bytes)
 		} else {
 			n.next = n.q.session.executeQuery(n.q)
 		}
@@ -1992,6 +2056,7 @@ type Batch struct {
 	spec                  SpeculativeExecutionPolicy
 	trace                 Tracer
 	observer              BatchObserver
+	interceptor           RequestInterceptor
 	session               *Session
 	serialCons            Consistency
 	defaultTimestamp      bool
@@ -2017,6 +2082,7 @@ func (s *Session) Batch(typ BatchType) *Batch {
 		serialCons:       s.cfg.SerialConsistency,
 		trace:            s.trace,
 		observer:         s.batchObserver,
+		interceptor:      s.interceptor,
 		session:          s,
 		Cons:             s.cons,
 		defaultTimestamp: s.cfg.DefaultTimestamp,
@@ -2038,6 +2104,14 @@ func (b *Batch) Trace(trace Tracer) *Batch {
 // The provided observer will be called every time this batched query is executed.
 func (b *Batch) Observer(observer BatchObserver) *Batch {
 	b.observer = observer
+	return b
+}
+
+// Interceptor specifies a batch-level interceptor on this batch.
+// The provided interceptor will be called every time this batched query is executed.
+// This replaces any session-level interceptor for this batch.
+func (b *Batch) Interceptor(interceptor RequestInterceptor) *Batch {
+	b.interceptor = interceptor
 	return b
 }
 
@@ -2370,9 +2444,27 @@ func (s *Session) GetHosts() []*HostInfo {
 	return s.ring.allHosts()
 }
 
+// PreparedMetadata holds metadata extracted from a prepared statement
+// (returned by Cassandra during statement preparation). It is exposed via
+// ObservedQuery and ObservedBatch when the driver has prepared the statement.
+type PreparedMetadata struct {
+	Keyspace string
+	Table    string
+}
+
 type ObservedQuery struct {
 	Keyspace  string
 	Statement string
+
+	// PreparedMetadata holds keyspace/table information from prepared statement
+	// metadata returned by Cassandra. Only valid when IsPrepared is true; the
+	// zero value is reported otherwise (for example, for DDL statements or
+	// statements not prepared by the driver).
+	PreparedMetadata PreparedMetadata
+
+	// IsPrepared reports whether the statement was prepared by the driver and
+	// therefore whether PreparedMetadata holds valid information.
+	IsPrepared bool
 
 	// Values holds a slice of bound values for the query.
 	// Do not modify the values here, they are shared with multiple goroutines.
@@ -2402,6 +2494,27 @@ type ObservedQuery struct {
 
 	// Query object associated with this request. Should be used as read only.
 	Query *Query
+
+	// Whether the attempt was aborted by the interceptor before it was issued. In this case, the request was never
+	// actually sent to the above host.
+	RejectedByInterceptor bool
+
+	// BytesTx is the total size of the uncompressed bodies of native protocol
+	// messages fully written during this attempt. It is not the number of bytes
+	// sent on the wire: compression is not reflected, and frame headers, protocol
+	// v5+ segment headers and checksums, and TLS and TCP overhead are excluded.
+	// A message whose write fails partway contributes zero. Fully written messages
+	// remain counted if the attempt later fails, for example while awaiting a response.
+	// Preparation, UNPREPARED recovery and schema agreement requests initiated
+	// within the attempt contribute to these counts. Shared preparation is charged
+	// only to the attempt that initiates it; cache hits and waiters are not charged.
+	BytesTx int64
+	// BytesRx is the total size of the uncompressed (after decompression) bodies
+	// of native protocol responses received by this attempt, with the same
+	// exclusions as BytesTx. A response is counted only once the request waiting
+	// for it receives it, so a response that fails to read or decompress, or that
+	// arrives after the request has timed out or been canceled, is not counted.
+	BytesRx int64
 }
 
 // QueryObserver is the interface implemented by query observers / stat collectors.
@@ -2417,6 +2530,15 @@ type QueryObserver interface {
 type ObservedBatch struct {
 	Keyspace   string
 	Statements []string
+
+	// PreparedMetadata holds prepared statement metadata for each batch statement.
+	// PreparedMetadata[i] corresponds to Statements[i]. Each entry is only valid
+	// when IsPrepared[i] is true; the zero value is reported otherwise.
+	PreparedMetadata []PreparedMetadata
+
+	// IsPrepared reports, for each batch statement, whether the statement was
+	// prepared by the driver. IsPrepared[i] corresponds to Statements[i].
+	IsPrepared []bool
 
 	// Values holds a slice of bound values for each statement.
 	// Values[i] are bound values passed to Statements[i].
@@ -2442,6 +2564,16 @@ type ObservedBatch struct {
 
 	// Batch object associated with this request. Should be used as read only.
 	Batch *Batch
+
+	// Whether the attempt was aborted by the interceptor before it was issued. In this case, the request was never
+	// actually sent to the above host.
+	RejectedByInterceptor bool
+
+	// BytesTx and BytesRx have the same semantics as the corresponding fields
+	// of ObservedQuery, for this batch attempt: they count uncompressed message
+	// bodies, not bytes on the wire.
+	BytesTx int64
+	BytesRx int64
 }
 
 // BatchObserver is the interface implemented by batch observers / stat collectors.
@@ -2482,20 +2614,25 @@ func (e Error) Error() string {
 }
 
 var (
-	ErrNotFound             = errors.New("not found")
-	ErrUnavailable          = errors.New("unavailable")
-	ErrUnsupported          = errors.New("feature not supported")
-	ErrTooManyStmts         = errors.New("too many statements")
-	ErrUseStmt              = errors.New("use statements aren't supported. Please see https://github.com/apache/cassandra-gocql-driver for explanation.")
-	ErrSessionClosed        = errors.New("session has been closed")
-	ErrNoConnections        = errors.New("gocql: no hosts available in the pool")
-	ErrNoKeyspace           = errors.New("no keyspace provided")
-	ErrKeyspaceDoesNotExist = errors.New("keyspace does not exist")
-	ErrNoMetadata           = errors.New("no metadata available")
+	ErrNotFound              = errors.New("not found")
+	ErrUnavailable           = errors.New("unavailable")
+	ErrUnsupported           = errors.New("feature not supported")
+	ErrTooManyStmts          = errors.New("too many statements")
+	ErrUseStmt               = errors.New("use statements aren't supported. Please see https://github.com/apache/cassandra-gocql-driver for explanation.")
+	ErrSessionClosed         = errors.New("session has been closed")
+	ErrNoConnections         = errors.New("gocql: no hosts available in the pool")
+	ErrNoKeyspace            = errors.New("no keyspace provided")
+	ErrKeyspaceDoesNotExist  = errors.New("keyspace does not exist")
+	ErrNoMetadata            = errors.New("no metadata available")
+	ErrMetadataCacheRequired = errors.New("metadata cache must be enabled for the selected host selection policy")
 )
 
 // ErrProtocol represents a protocol-level error.
 type ErrProtocol struct{ error }
+
+func (e ErrProtocol) Unwrap() error {
+	return e.error
+}
 
 // NewErrProtocol creates a new protocol error with the specified format and arguments.
 func NewErrProtocol(format string, args ...interface{}) error {
