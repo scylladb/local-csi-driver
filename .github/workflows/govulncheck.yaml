@@ -38,7 +38,7 @@ jobs:
     name: govulncheck (${{ matrix.branch }})
     runs-on: hosted-runners-standard-pool-local-csi-driver
     container:
-      image: quay.io/scylladb-dev/soci-govulncheck-gh-bot:latest
+      image: quay.io/scylladb-dev/soci-govulncheck-gh-bot:latest@sha256:4d9ae009f8a4edff48b8ceef93bcdf4c3475b25aa42b448ae91278c01a1c0243
     timeout-minutes: 60
     strategy:
       fail-fast: false
