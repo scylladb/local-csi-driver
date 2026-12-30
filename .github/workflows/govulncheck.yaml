@@ -60,6 +60,7 @@ jobs:
           private-key: ${{ secrets.GOVULNCHECK_GH_BOT_APP_PRIVATE_KEY }}
           owner: scylladb
           repositories: scylla-operator-team
+          permission-issues: write
 
       - name: Run govulncheck
         run: govulncheck-gh-bot run
