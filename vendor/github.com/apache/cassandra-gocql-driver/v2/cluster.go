@@ -258,6 +258,10 @@ type ClusterConfig struct {
 	// See https://issues.apache.org/jira/browse/CASSANDRA-10786
 	DisableSkipMetadata bool
 
+	// RequestInterceptor will set the provided interceptor on all queries/batches created from this session.
+	// Use it to intercept requests by providing an implementation of RequestInterceptor.
+	RequestInterceptor RequestInterceptor
+
 	// QueryObserver will set the provided query observer on all queries created from this session.
 	// Use it to collect metrics / stats from queries by providing an implementation of QueryObserver.
 	QueryObserver QueryObserver
@@ -405,9 +409,26 @@ func (cfg *ClusterConfig) filterHost(host *HostInfo) bool {
 	return !(cfg.HostFilter == nil || cfg.HostFilter.Accept(host))
 }
 
+func (cfg *ClusterConfig) validate() error {
+	logger := cfg.newLogger()
+
+	if cfg.Metadata.CacheMode == Disabled {
+		mrp, ok := cfg.PoolConfig.HostSelectionPolicy.(MetadataRequiredPolicy)
+		if !ok {
+			logger.Warning(metadataCacheDisabledWarningMsg)
+		} else if mrp.MetadataRequired() {
+			return ErrMetadataCacheRequired
+		}
+	}
+
+	return nil
+}
+
 // MetadataConfig configures driver's internal metadata caching and event listening.
 type MetadataConfig struct {
 	// CacheMode controls how the driver reads and caches schema metadata from Cassandra system tables.
+	//
+	// It is required to be enabled for [TokenAwareHostPolicy] and custom host selection policies.
 	//
 	// Also, it affects the behavior of schema change listeners.
 	//
@@ -465,4 +486,10 @@ var (
 	ErrNoConnectionsStarted = errors.New("no connections were made when creating the session")
 	// Deprecated: Never used or returned by the driver.
 	ErrHostQueryFailed = errors.New("unable to populate Hosts")
+)
+
+const (
+	metadataCacheDisabledWarningMsg = "Metadata cache is disabled and the host selection policy does not implement MetadataRequiredPolicy interface. " +
+		"This might result in unexpected behavior if your custom policy requires keyspace metadata. " +
+		"To avoid this warning, please implement the MetadataRequiredPolicy interface."
 )

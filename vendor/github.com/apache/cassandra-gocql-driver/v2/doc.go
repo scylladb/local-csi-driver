@@ -761,9 +761,18 @@
 //	err := session.Query("SELECT address FROM users WHERE id = ?",
 //		userID).Scan(&udtMap)
 //
+//
 //	// Access fields
 //	street := udtMap["street"].(string)
 //	zipCode := udtMap["zip_code"].(int)
+//
+// Note: By default, nil maps `map[string]interface{}(nil)` are encoded as empty UDTs instead of CQL NULL value. Example:
+//
+//	SELECT id, value FROM users WHERE id = 1;
+//	id | value
+//	1  | {field_a: null, field_b: null}
+//
+// If you need to insert nil maps as CQL NULL values for UDT types, you should consider using the [RegisteredTypes.WithNilMapAsNullUDT] option.
 //
 // Advanced Custom Marshaling:
 //
@@ -812,6 +821,18 @@
 //	}
 //
 // See Example_userDefinedTypesMap, Example_userDefinedTypesStruct, ExampleUDTMarshaler, ExampleUDTUnmarshaler.
+//
+// # Interceptors
+//
+// A RequestInterceptor wraps query/batch execution and can be used to inject logic that should apply to all request
+// execution attempts. For example, interceptors can be used for rate limiting, logging, attaching distributed tracing
+// metadata to the context, and inspecting request results. However, the query/batch itself cannot be modified.
+//
+// A RequestInterceptor will be invoked once prior to (via InterceptPreAttempt()) and once after (via
+// InterceptPostAttempt()) each request execution attempt, including retry attempts and speculative execution attempts.
+// It may optionally return an error to prevent that request from being executed.
+//
+// See Example_interceptorFault, Example_interceptorContext, and Example_interceptorChain for examples.
 //
 // # Metrics and tracing
 //

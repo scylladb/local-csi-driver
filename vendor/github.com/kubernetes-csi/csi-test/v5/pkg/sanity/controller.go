@@ -25,6 +25,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
 
@@ -154,6 +155,7 @@ var _ = DescribeSanity("Controller Service [Controller Server]", func(sc *TestCo
 				case csi.ControllerServiceCapability_RPC_GET_SNAPSHOT:
 				case csi.ControllerServiceCapability_RPC_LIST_VOLUME_HEALTH:
 				case csi.ControllerServiceCapability_RPC_GET_VOLUME_HEALTH:
+				case csi.ControllerServiceCapability_RPC_GET_NODE_INFO:
 				case deprecatedControllerVolumeCondition:
 				default:
 					Fail(fmt.Sprintf("Unknown capability: %v\n", cap.GetRpc().GetType()))
@@ -209,47 +211,65 @@ var _ = DescribeSanity("Controller Service [Controller Server]", func(sc *TestCo
 		})
 
 		It("check the presence of new volumes and absence of deleted ones in the volume list", func() {
-			// List Volumes before creating new volume.
-			vols, err := r.ListVolumes(
-				context.Background(),
-				&csi.ListVolumesRequest{})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(vols).NotTo(BeNil())
+			// isListed follows next_token through all pages, because CSI allows
+			// pagination even when max_entries is not set. It returns true as soon
+			// as volumeID is seen and false only after the last page.
+			isListed := func(volumeID string) bool {
+				seenTokens := map[string]bool{}
+				token := ""
+				for {
+					vols, err := r.ListVolumes(
+						context.Background(),
+						&csi.ListVolumesRequest{StartingToken: token})
+					Expect(err).NotTo(HaveOccurred())
+					Expect(vols).NotTo(BeNil())
 
-			totalVols := len(vols.GetEntries())
+					for _, entry := range vols.GetEntries() {
+						if entry.GetVolume().GetVolumeId() == volumeID {
+							return true
+						}
+					}
+
+					token = vols.GetNextToken()
+					if token == "" {
+						return false
+					}
+					// A repeated token would loop forever.
+					Expect(seenTokens).NotTo(HaveKey(token), "ListVolumes returned next_token %q more than once", token)
+					seenTokens[token] = true
+				}
+			}
 
 			By("creating a volume")
-			name := "sanity"
-
-			// Create a new volume.
-			req := MakeCreateVolumeReq(sc, name)
-			vol := r.MustCreateVolume(context.Background(), req)
-
-			// List volumes and check for the newly created volume.
-			vols, err = r.ListVolumes(
+			name := UniqueString("sanity-list-volumes")
+			vol := r.MustCreateVolume(
 				context.Background(),
-				&csi.ListVolumesRequest{})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(vols).NotTo(BeNil())
-			Expect(len(vols.GetEntries())).To(Equal(totalVols + 1))
+				MakeCreateVolumeReq(sc, name),
+			)
+			volumeID := vol.GetVolume().GetVolumeId()
+
+			By("checking that the created volume is listed")
+			Expect(isListed(volumeID)).To(
+				BeTrue(),
+				"created volume %q was not returned by ListVolumes",
+				volumeID,
+			)
 
 			By("deleting the volume")
-
 			delReq := &csi.DeleteVolumeRequest{
-				VolumeId: vol.GetVolume().GetVolumeId(),
+				VolumeId: volumeID,
 				Secrets:  sc.Secrets.DeleteVolumeSecret,
 			}
 
-			_, err = r.DeleteVolume(context.Background(), delReq)
+			_, err := r.DeleteVolume(context.Background(), delReq)
 			Expect(err).NotTo(HaveOccurred())
 
-			// List volumes and check if the deleted volume exists in the volume list.
-			vols, err = r.ListVolumes(
-				context.Background(),
-				&csi.ListVolumesRequest{})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(vols).NotTo(BeNil())
-			Expect(len(vols.GetEntries())).To(Equal(totalVols))
+			By("checking that the deleted volume is no longer listed")
+			Expect(isListed(volumeID)).To(
+				BeFalse(),
+				"deleted volume %q was still returned by ListVolumes",
+				volumeID,
+			)
 		})
 
 		// Disabling this below case as it is fragile and results are inconsistent
@@ -1448,10 +1468,13 @@ var _ = DescribeSanity("CreateSnapshot [Controller Server]", func(sc *TestContex
 		snap := r.MustCreateSnapshot(context.Background(), snapReq)
 
 		// accessible_topology is optional in the response, but if the driver
-		// reports it, every returned topology must be one of the requested
-		// requisite topologies.
-		for _, topo := range snap.GetSnapshot().GetAccessibleTopology() {
-			Expect(topo).To(Equal(ni.GetAccessibleTopology()))
+		// reports it, it must include the requested requisite topology.
+		// Compare with proto.Equal: the requested topology was marshalled,
+		// which changes protobuf internal state and breaks reflect.DeepEqual.
+		if topos := snap.GetSnapshot().GetAccessibleTopology(); len(topos) > 0 {
+			Expect(topos).To(ContainElement(Satisfy(func(t *csi.Topology) bool {
+				return proto.Equal(t, ni.GetAccessibleTopology())
+			})))
 		}
 	})
 })
@@ -1677,6 +1700,146 @@ var _ = DescribeSanity("ControllerListVolumeHealth [Controller Server]", func(sc
 			&csi.ControllerListVolumeHealthRequest{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rsp).NotTo(BeNil())
+	})
+})
+
+var _ = DescribeSanity("ControllerGetNodeInfo [Controller Server]", func(sc *TestContext) {
+	var r *Resources
+
+	BeforeEach(func() {
+		r = &Resources{
+			Context:          sc,
+			ControllerClient: csi.NewControllerClient(sc.ControllerConn),
+			NodeClient:       csi.NewNodeClient(sc.Conn),
+		}
+		if !isControllerCapabilitySupported(r, csi.ControllerServiceCapability_RPC_GET_NODE_INFO) {
+			Skip("ControllerGetNodeInfo not supported")
+		}
+	})
+
+	AfterEach(func() {
+		r.Cleanup()
+	})
+
+	It("should fail when no node id is provided", func() {
+		rsp, err := r.ControllerGetNodeInfo(
+			context.Background(),
+			&csi.ControllerGetNodeInfoRequest{})
+		ExpectErrorCode(rsp, err, codes.InvalidArgument)
+	})
+
+	It("should fail when the node does not exist", func() {
+		rsp, err := r.ControllerGetNodeInfo(
+			context.Background(),
+			&csi.ControllerGetNodeInfoRequest{
+				NodeId: sc.Config.IDGen.GenerateUniqueValidNodeID(),
+			})
+		ExpectErrorCode(rsp, err, codes.NotFound)
+	})
+
+	It("should return appropriate values", func() {
+		By("getting a node id")
+		nid, err := r.NodeGetInfo(
+			context.Background(),
+			&csi.NodeGetInfoRequest{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(nid).NotTo(BeNil())
+		Expect(nid.GetNodeId()).NotTo(BeEmpty())
+
+		rsp, err := r.ControllerGetNodeInfo(
+			context.Background(),
+			&csi.ControllerGetNodeInfoRequest{
+				NodeId: nid.GetNodeId(),
+			})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rsp).NotTo(BeNil())
+		Expect(rsp.GetMaxVolumesPerNode()).NotTo(BeNumerically("<", 0))
+		for _, v := range rsp.GetPublishedVolumes() {
+			Expect(v.GetVolumeId()).NotTo(BeEmpty())
+		}
+
+		if rsp.GetAccessibleTopology() != nil {
+			Expect(isPluginCapabilitySupported(csi.NewIdentityClient(sc.ControllerConn), csi.PluginCapability_Service_VOLUME_ACCESSIBILITY_CONSTRAINTS)).To(BeTrue(),
+				"accessible_topology returned without the VOLUME_ACCESSIBILITY_CONSTRAINTS plugin capability")
+		}
+	})
+
+	It("should not return a volume after it is unpublished", func() {
+		By("getting node information")
+		ni, err := r.NodeGetInfo(
+			context.Background(),
+			&csi.NodeGetInfoRequest{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ni).NotTo(BeNil())
+		Expect(ni.GetNodeId()).NotTo(BeEmpty())
+
+		By("creating a single node writer volume")
+		req := MakeCreateVolumeReq(sc, UniqueString("sanity-controller-get-node-info"))
+		if ni.GetAccessibleTopology() != nil {
+			// Topology requirements are honored if provided by the driver
+			req.AccessibilityRequirements = &csi.TopologyRequirement{
+				Requisite: []*csi.Topology{ni.GetAccessibleTopology()},
+			}
+		}
+		vol := r.MustCreateVolume(context.Background(), req)
+		volID := vol.GetVolume().GetVolumeId()
+
+		By("listing the volumes published to the node")
+		rsp, err := r.ControllerGetNodeInfo(
+			context.Background(),
+			&csi.ControllerGetNodeInfoRequest{
+				NodeId: ni.GetNodeId(),
+			})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rsp).NotTo(BeNil())
+		before := map[string]bool{}
+		for _, v := range rsp.GetPublishedVolumes() {
+			before[v.GetVolumeId()] = true
+		}
+
+		By("calling controllerpublish on that volume")
+		pubReq := MakeControllerPublishVolumeReq(sc, volID, ni.GetNodeId())
+		pubReq.VolumeContext = vol.GetVolume().GetVolumeContext()
+		r.MustControllerPublishVolume(context.Background(), pubReq)
+
+		By("checking that the published volume is listed by its volume id")
+		rsp, err = r.ControllerGetNodeInfo(
+			context.Background(),
+			&csi.ControllerGetNodeInfoRequest{
+				NodeId: ni.GetNodeId(),
+			})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rsp).NotTo(BeNil())
+		// published_volumes is optional and may list volumes the CO did not
+		// publish, so only entries that appeared with this publish are checked.
+		var added []string
+		for _, v := range rsp.GetPublishedVolumes() {
+			if !before[v.GetVolumeId()] {
+				added = append(added, v.GetVolumeId())
+			}
+		}
+		if len(added) > 0 {
+			Expect(added).To(ContainElement(volID), "published_volumes must use the volume_id from ControllerPublishVolume")
+		}
+
+		By("calling controllerunpublish on that volume")
+		_, err = r.ControllerUnpublishVolume(
+			context.Background(),
+			MakeControllerUnpublishVolumeReq(sc, volID, ni.GetNodeId()),
+		)
+		Expect(err).NotTo(HaveOccurred())
+
+		By("checking that the volume is not published to the node")
+		rsp, err = r.ControllerGetNodeInfo(
+			context.Background(),
+			&csi.ControllerGetNodeInfoRequest{
+				NodeId: ni.GetNodeId(),
+			})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rsp).NotTo(BeNil())
+		for _, v := range rsp.GetPublishedVolumes() {
+			Expect(v.GetVolumeId()).NotTo(Equal(volID), "volume is still published to the node after ControllerUnpublishVolume")
+		}
 	})
 })
 
